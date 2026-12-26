@@ -1,4 +1,8 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const API_BASE =
+  import.meta.env.VITE_API_BASE_URL ||
+  (typeof window !== "undefined" && window.location.hostname.endsWith("onrender.com")
+    ? "https://twiggy-genie-81sn.onrender.com"
+    : "http://localhost:8000");
 
 export function getToken() {
   return localStorage.getItem("twiggy_token") || "";
