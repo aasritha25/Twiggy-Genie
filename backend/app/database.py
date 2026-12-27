@@ -1,6 +1,6 @@
 """SQLAlchemy database engine, session factory, and declarative base."""
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.config import get_settings
@@ -43,3 +43,21 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def ensure_schema_columns() -> None:
+    """Idempotently add newly introduced columns to existing SQLite/Postgres tables."""
+    inspector = inspect(engine)
+    tables = set(inspector.get_table_names())
+    migrations = [
+        ("order_confirmations", "budget_paise", "INTEGER"),
+        ("order_confirmations", "budget_override_approved", "BOOLEAN NOT NULL DEFAULT FALSE"),
+        ("chat_sessions", "active_budget_paise", "INTEGER"),
+    ]
+    with engine.begin() as conn:
+        for table, col, ddl in migrations:
+            if table not in tables:
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            if col not in existing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))

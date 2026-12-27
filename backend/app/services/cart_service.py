@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from app.guardrails import (
+    check_budget,
     check_dish_allergens,
     is_dish_diet_compatible,
     requires_high_value_confirmation,
@@ -50,7 +51,12 @@ def compute_cart_totals(subtotal_paise: int) -> Dict[str, int]:
     }
 
 
-def serialize_cart(db: Session, user: User) -> Dict[str, Any]:
+def serialize_cart(
+    db: Session,
+    user: User,
+    *,
+    budget_paise: Optional[int] = None,
+) -> Dict[str, Any]:
     cart = get_or_create_cart(db, user)
     items = db.query(CartItem).filter(CartItem.cart_id == cart.id).all()
 
@@ -92,6 +98,9 @@ def serialize_cart(db: Session, user: User) -> Dict[str, Any]:
             max_prep, rest.lat, rest.lng, user.lat, user.lng
         )
 
+    active_budget_paise = budget_paise if budget_paise is not None else user.default_budget_paise
+    within_budget, budget_warning = check_budget(totals["total_paise"], active_budget_paise)
+
     return {
         "cart_id": cart.id,
         "version": cart.version,
@@ -108,6 +117,9 @@ def serialize_cart(db: Session, user: User) -> Dict[str, Any]:
         "total_rupees": round(totals["total_paise"] / 100.0, 2),
         "estimated_eta_minutes": eta_minutes,
         "requires_high_value_confirm": requires_high_value_confirmation(totals["total_paise"]),
+        "budget_rupees": round(active_budget_paise / 100.0, 2) if active_budget_paise else None,
+        "within_budget": within_budget,
+        "budget_warning": budget_warning,
         "user_diet": user.diet,
         "user_allergens": user.allergens or [],
     }

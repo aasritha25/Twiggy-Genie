@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.guardrails import check_dish_allergens, is_dish_diet_compatible
+from app.guardrails import check_budget, check_dish_allergens, is_dish_diet_compatible
 from app.models import (
     Cart,
     CartItem,
@@ -17,6 +17,7 @@ from app.models import (
     Restaurant,
     User,
 )
+from app.services.cart_service import compute_cart_totals
 from app.services.geo import calculate_eta_minutes, haversine_km, is_restaurant_open_now
 from app.services.preference_service import record_order_preferences
 
@@ -125,6 +126,7 @@ def place_order_atomic(
     confirmation_id: str,
     delivery_address: Optional[str] = None,
     payment_method: str = "UPI",
+    approve_budget_override: bool = False,
 ) -> Dict[str, Any]:
     """
     Atomically validate a confirmation_id and place the order.
@@ -181,6 +183,7 @@ def place_order_atomic(
 
     # Final safety revalidation
     max_prep = 0
+    current_subtotal = 0
     order_items_to_create: List[OrderItem] = []
     for ci in cart_items:
         dish = db.query(Dish).filter(Dish.id == ci.dish_id).first()
@@ -192,6 +195,7 @@ def place_order_atomic(
         if not safe:
             raise ValueError(f"Dish '{dish.name}' violates allergen restriction ({conflicts}).")
         max_prep = max(max_prep, dish.prep_minutes)
+        current_subtotal += dish.price_paise * ci.quantity
         order_items_to_create.append(
             OrderItem(
                 dish_id=dish.id,
@@ -199,6 +203,19 @@ def place_order_atomic(
                 quantity=ci.quantity,
                 unit_price_paise=dish.price_paise,
             )
+        )
+
+    current_totals = compute_cart_totals(current_subtotal)
+    if current_totals["total_paise"] != conf.total_paise or len(cart_items) != len(conf.items_snapshot or []):
+        conf.status = "INVALIDATED"
+        db.commit()
+        raise ValueError("Cart totals or items changed since preview. Please generate a new order preview.")
+
+    effective_budget_paise = conf.budget_paise if conf.budget_paise is not None else user.default_budget_paise
+    within_budget, budget_msg = check_budget(conf.total_paise, effective_budget_paise)
+    if not within_budget and not conf.budget_override_approved and not approve_budget_override:
+        raise ValueError(
+            f"BUDGET_EXCEEDED: {budget_msg} Explicit approval to increase your budget is required before placing this order."
         )
 
     eta_min, dist_km, _ = calculate_eta_minutes(max_prep, rest.lat, rest.lng, user.lat, user.lng)

@@ -27,6 +27,7 @@ class PlaceOrderRequest(BaseModel):
     confirmation_id: str = Field(..., min_length=5)
     delivery_address: Optional[str] = Field(default=None, max_length=500)
     payment_method: str = Field(default="UPI", max_length=32)
+    approve_budget_override: bool = False
 
 
 class CancelOrderRequest(BaseModel):

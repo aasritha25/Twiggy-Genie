@@ -70,26 +70,28 @@ Response:
 
 ## Connecting an External MCP Client (MCP Inspector / Cursor)
 
-1. Obtain a Bearer token from `POST /api/eval/token` or `POST /api/auth/login`.
+1. Obtain a Bearer token from `POST /api/eval/token` (live: `https://twiggy-genie-81sn.onrender.com/api/eval/token`) or `POST /api/auth/login`.
 2. Connect using Streamable HTTP transport to:
-   - URL: `http://localhost:8000/mcp/`
+   - Live URL: `https://twiggy-genie-81sn.onrender.com/mcp/`
+   - Local URL: `http://localhost:8000/mcp/`
    - Header: `Authorization: Bearer <your-token>`
 3. Test with MCP Inspector:
    ```bash
    npx @modelcontextprotocol/inspector
    ```
-   Select **Streamable HTTP**, enter `http://localhost:8000/mcp/`, add the `Authorization: Bearer <token>` header, and list/call any of the 8 tools.
+   Select **Streamable HTTP**, enter `https://twiggy-genie-81sn.onrender.com/mcp/`, add the `Authorization: Bearer <token>` header, and list/call any of the 8 tools.
 
 ## Running Automated Tests & Evaluations
 
-### Backend Test Suite (17 tests)
+### Backend Test Suite (27 tests)
 ```bash
 cd backend
 pytest -v
 ```
+All **27/27** tests pass (authentication, JWT expiry/invalidity, cross-user isolation, strict budget & "make it two" enforcement, ambiguous confirmation rejection, same-turn preview+place guard, simultaneous order atomicity, >₹2,000 confirmation via REST and MCP, prompt injection defense, and Streamable HTTP MCP tool contracts).
 
 ### M6 End-to-End Evaluation Script
-Run against the live backend:
+Run against the live or local backend:
 ```bash
 cd backend
 python evals/run_evals.py --base-url http://127.0.0.1:8000 --limit 40
@@ -100,17 +102,26 @@ Generates `backend/evals/eval_report.json` and `backend/evals/eval_report.csv`.
 - **Total test cases**: 40
 - **Passed / Failed**: 40 / 0 (`task_success_rate`: `1.0`)
 - **Constraint violations**: 0 (`0.0%`)
-- **Average tool calls**: 1.2
-- **Average latency**: 57.83 ms
-- **Estimated API cost**: `$0.00` (deterministic NLU fallback; add `GEMINI_API_KEY` to `backend/.env` to measure live Gemini 2.5 Flash token usage & cost)
+- **Average tool calls**: 1.18
+- **Average latency**: 74.03 ms
+- **Estimated API cost**: `$0.00` (deterministic NLU fallback; configure `GEMINI_API_KEY` in `backend/.env` to measure live Gemini 2.5 Flash token usage & cost)
+
+#### Documented Evaluation Failure, Root Cause & Fix
+- **Failure**: On the stricter 40-intent run, Intent #1 (`"order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian"`) failed with `exceeded_max_total_300_got_338.75`.
+- **Root Cause**: `search_restaurants` filtered by dish unit price (`<= ₹300`), selecting a ₹295 dish whose total became `₹338.75` after 5% GST and ₹29 delivery fee.
+- **Fix**: Updated Genie's dish-selection logic in `backend/app/agent/genie.py` to compute `dish_price * 1.05 + delivery_fee <= budget` before adding to cart, and enforced `BUDGET_EXCEEDED` in `place_order_atomic` unless explicitly approved.
+- **Retest Result**: `40/40` passed (`0` constraint violations).
 
 ## Deployment
 
-- **Backend (Render)**: Configured via `render.yaml` (`alembic upgrade head && python -m app.seed` + `uvicorn app.main:app --host 0.0.0.0 --port $PORT`).
-- **Frontend (Vercel)**: Configured via `frontend/vercel.json` SPA rewrites; set `VITE_API_BASE_URL` to your Render backend URL.
-- **Live URLs**: Not yet deployed to Render/Vercel from this local workspace.
+- **Live Frontend (Render Static Site)**: `https://twiggy-genie-frontend-bjjb.onrender.com`
+- **Live Backend API (Render Web Service)**: `https://twiggy-genie-81sn.onrender.com`
+- **Live MCP Endpoint (Streamable HTTP)**: `https://twiggy-genie-81sn.onrender.com/mcp/`
+- **Database**: Render Managed PostgreSQL (`twiggy-genie-db`), auto-seeded with the 120 restaurants and 3,000 dishes.
 
 ## Known Limitations
 
-- Live LLM evaluations (`evals/run_evals.py`) require a valid `GEMINI_API_KEY` in the runtime environment.
+- Free-tier Render backend instances spin down after inactivity (~40–50s cold start on first request).
+- Live Gemini 2.5 Flash tool-calling evaluations require `GEMINI_API_KEY` in the runtime environment; without it, Genie runs in deterministic NLU fallback mode.
+- When Google Routes API is unavailable or unconfigured, delivery travel time falls back to Haversine distance estimation (clearly labeled).
 - Voice recognition relies on the browser's Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`), with text input as the universal fallback.

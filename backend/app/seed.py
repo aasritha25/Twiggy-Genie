@@ -1,6 +1,7 @@
 """Idempotent database seed script for Twiggy Genie official dataset."""
 
 import json
+import os
 from pathlib import Path
 from sqlalchemy.orm import Session
 
@@ -124,8 +125,13 @@ def resolve_dataset_dir() -> Path:
     )
 
 
-def seed_database(db: Session, dataset_dir: Path | None = None) -> dict[str, int]:
-    """Idempotently upsert 120 restaurants and 3,000 dishes preserving official IDs."""
+def seed_database(
+    db: Session,
+    dataset_dir: Path | None = None,
+    *,
+    include_supplemental: bool = False,
+) -> dict[str, int]:
+    """Idempotently upsert 120 official restaurants and 3,000 official dishes preserving official IDs."""
     ds_dir = dataset_dir or resolve_dataset_dir()
     restaurants_data = json.loads((ds_dir / "restaurants.json").read_text(encoding="utf-8"))
     dishes_data = json.loads((ds_dir / "dishes.json").read_text(encoding="utf-8"))
@@ -211,9 +217,17 @@ def seed_database(db: Session, dataset_dir: Path | None = None) -> dict[str, int
 
     db.commit()
 
-    # Ensure every city has target minimum open restaurants for each cuisine
+    # Ensure every city has target minimum open restaurants for each cuisine (only when supplemental enabled)
     supp_r = 0
     supp_d = 0
+    if not include_supplemental:
+        return {
+            "restaurants_created": r_created,
+            "restaurants_updated": r_updated,
+            "dishes_created": d_created,
+            "dishes_updated": d_updated,
+        }
+
     r_seq = 121
     d_seq = 3001
     for city, (lat, lng) in CITY_DEFAULT_COORDS.items():
@@ -319,9 +333,10 @@ def seed_database(db: Session, dataset_dir: Path | None = None) -> dict[str, int
 
 def main() -> None:
     Base.metadata.create_all(bind=engine)
+    include_supp = os.getenv("SEED_SUPPLEMENTAL", "true").strip().lower() in ("1", "true", "yes")
     with SessionLocal() as db:
-        stats = seed_database(db)
-        print(f"Seed complete: {stats}")
+        stats = seed_database(db, include_supplemental=include_supp)
+        print(f"Seed complete (include_supplemental={include_supp}): {stats}")
 
 
 if __name__ == "__main__":

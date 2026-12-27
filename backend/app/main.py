@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from app.auth import auth_router, eval_router
 from app.config import get_settings
-from app.database import Base, SessionLocal, engine
+from app.database import Base, SessionLocal, engine, ensure_schema_columns
 from app.mcp_server.server import create_mcp_asgi_app, mcp_server
 from app.models import Restaurant
 from app.routers.agent import agent_router
@@ -30,10 +30,13 @@ _RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    ensure_schema_columns()
     try:
         with SessionLocal() as db:
             if db.query(Restaurant).count() == 0:
-                seed_database(db)
+                import os
+                include_supp = os.getenv("SEED_SUPPLEMENTAL", "true").strip().lower() in ("1", "true", "yes")
+                seed_database(db, include_supplemental=include_supp)
     except Exception:
         pass
     stop_event = asyncio.Event()

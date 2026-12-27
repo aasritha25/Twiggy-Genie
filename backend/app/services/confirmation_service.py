@@ -92,6 +92,8 @@ def create_order_preview(
         total_paise=total_paise,
         requires_high_value_confirm=high_value,
         high_value_confirmed=False,
+        budget_paise=active_budget_paise,
+        budget_override_approved=False,
         status="PENDING",
         expires_at=expires_at,
     )
@@ -114,6 +116,7 @@ def create_order_preview(
         "estimated_eta_minutes": cart_data["estimated_eta_minutes"],
         "requires_high_value_confirm": high_value,
         "high_value_confirmed": False,
+        "budget_rupees": round(active_budget_paise / 100.0, 2) if active_budget_paise else None,
         "within_budget": within_budget,
         "budget_warning": budget_msg,
     }
@@ -149,5 +152,38 @@ def record_high_value_confirmation(
     return {
         "confirmation_id": conf.id,
         "high_value_confirmed": True,
+        "total_rupees": round(conf.total_paise / 100.0, 2),
+    }
+
+
+def record_budget_override_confirmation(
+    db: Session,
+    user: User,
+    confirmation_id: str,
+) -> Dict[str, Any]:
+    """
+    Record explicit user approval to exceed their active budget for a pending confirmation.
+    """
+    conf = (
+        db.query(OrderConfirmation)
+        .filter(OrderConfirmation.id == confirmation_id)
+        .first()
+    )
+    if not conf:
+        raise ValueError("Confirmation ID not found.")
+    if conf.user_id != user.id:
+        raise PermissionError("Confirmation ID does not belong to the authenticated user.")
+    if conf.status != "PENDING":
+        raise ValueError(f"Confirmation is '{conf.status}' and cannot be approved.")
+    if _as_utc(conf.expires_at) <= datetime.now(timezone.utc):
+        conf.status = "EXPIRED"
+        db.commit()
+        raise ValueError("Confirmation ID has expired. Please preview the order again.")
+
+    conf.budget_override_approved = True
+    db.commit()
+    return {
+        "confirmation_id": conf.id,
+        "budget_override_approved": True,
         "total_rupees": round(conf.total_paise / 100.0, 2),
     }

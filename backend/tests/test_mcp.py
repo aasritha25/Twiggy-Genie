@@ -136,3 +136,60 @@ def test_mcp_end_to_end_order_flow(client):
     )
     assert tracked.status_code == 200
     assert tracked.json()["result"]["structuredContent"]["status"] == "PLACED"
+
+
+def test_mcp_high_value_order_flow(client):
+    tok = client.post("/api/eval/token", json={"diet": "veg", "allergens": [], "city": "Bengaluru"}).json()["token"]
+
+    search = _mcp_rpc(
+        client,
+        "tools/call",
+        params={"name": "search_restaurants", "arguments": {"city": "Bengaluru", "limit": 5}},
+        token=tok,
+        req_id=10,
+    )
+    restaurants = search.json()["result"]["structuredContent"]["restaurants"]
+    dish = next(d for r in restaurants for d in r["matching_dishes"])
+    qty = max(2, int(2300 // max(1, dish["price_rupees"])) + 1)
+
+    add = _mcp_rpc(
+        client,
+        "tools/call",
+        params={"name": "add_to_cart", "arguments": {"dish_id": dish["dish_id"], "quantity": qty}},
+        token=tok,
+        req_id=11,
+    )
+    assert add.status_code == 200
+
+    prev = _mcp_rpc(
+        client,
+        "tools/call",
+        params={"name": "preview_order", "arguments": {}},
+        token=tok,
+        req_id=12,
+    )
+    prev_data = prev.json()["result"]["structuredContent"]
+    assert prev_data["requires_high_value_confirm"] is True
+    conf_id = prev_data["confirmation_id"]
+
+    # Without confirm_high_value=True, MCP place_order must reject
+    blocked = _mcp_rpc(
+        client,
+        "tools/call",
+        params={"name": "place_order", "arguments": {"confirmation_id": conf_id}},
+        token=tok,
+        req_id=13,
+    )
+    assert blocked.json()["result"].get("isError") is True
+
+    # With confirm_high_value=True, MCP place_order succeeds
+    placed = _mcp_rpc(
+        client,
+        "tools/call",
+        params={"name": "place_order", "arguments": {"confirmation_id": conf_id, "confirm_high_value": True}},
+        token=tok,
+        req_id=14,
+    )
+    assert placed.status_code == 200
+    assert placed.json()["result"].get("isError") is not True
+    assert placed.json()["result"]["structuredContent"]["status"] == "PLACED"

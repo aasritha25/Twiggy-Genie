@@ -54,6 +54,8 @@ class OrderConfirmation(Base):
     requires_high_value_confirm = Column(Boolean, nullable=False, default=False)
     high_value_confirmed = Column(Boolean, nullable=False, default=False)
     high_value_confirmed_at = Column(DateTime(timezone=True), nullable=True)
+    budget_paise = Column(Integer, nullable=True)
+    budget_override_approved = Column(Boolean, nullable=False, default=False)
     status = Column(String(24), nullable=False, default="PENDING", index=True)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)

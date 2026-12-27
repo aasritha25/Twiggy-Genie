@@ -14,7 +14,7 @@ from app.database import SessionLocal
 from app.models import User
 from app.schemas.auth import is_supported_city
 from app.services.cart_service import modify_cart, serialize_cart
-from app.services.confirmation_service import create_order_preview
+from app.services.confirmation_service import create_order_preview, record_high_value_confirmation
 from app.services.order_service import cancel_order as svc_cancel_order
 from app.services.order_service import place_order_atomic, track_order as svc_track_order
 from app.services.restaurant_service import get_restaurant_menu, search_restaurants_and_dishes
@@ -196,21 +196,28 @@ def preview_order(
 @mcp_server.tool(
     description=(
         "Place an order atomically using a valid confirmation_id from preview_order. "
-        "Rejects missing, invalid, expired, reused, cross-user, stale, or unconfirmed >₹2,000 confirmations."
+        "Rejects missing, invalid, expired, reused, cross-user, stale, over-budget, or unconfirmed >₹2,000 confirmations. "
+        "For orders >₹2,000, pass confirm_high_value=True only after explicit user confirmation. "
+        "For over-budget orders, pass approve_budget_override=True only after explicit user approval."
     )
 )
 def place_order(
     ctx: Context,
     confirmation_id: str,
     delivery_address: Optional[str] = None,
+    confirm_high_value: bool = False,
+    approve_budget_override: bool = False,
 ) -> Dict[str, Any]:
     with SessionLocal() as db:
         user = _get_mcp_user(ctx, db)
+        if confirm_high_value:
+            record_high_value_confirmation(db, user, confirmation_id)
         return place_order_atomic(
             db,
             user,
             confirmation_id=confirmation_id,
             delivery_address=delivery_address,
+            approve_budget_override=approve_budget_override,
         )
 
 

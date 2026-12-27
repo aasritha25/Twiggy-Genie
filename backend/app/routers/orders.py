@@ -62,6 +62,7 @@ def create_order(
             confirmation_id=req.confirmation_id,
             delivery_address=req.delivery_address,
             payment_method=req.payment_method,
+            approve_budget_override=req.approve_budget_override,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
