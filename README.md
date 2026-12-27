@@ -22,7 +22,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) and [SECURITY.md](SECURITY.md) for the fu
 
 - **Frontend**: React 18, Vite 6, Tailwind CSS 3, React Router, Lucide Icons, Web Speech API
 - **Backend**: Python 3.13, FastAPI, SQLAlchemy 2, Alembic, PyJWT, bcrypt, sse-starlette
-- **AI & MCP**: `google-genai` (Gemini 2.5 Flash), Official `mcp` Python SDK (`MCPServer` Streamable HTTP)
+- **AI & MCP**: `google-genai` (Gemini 3.5 Flash-Lite), Official `mcp` Python SDK (`MCPServer` Streamable HTTP)
 - **Database**: PostgreSQL (Supabase/Neon in production) / SQLite (local development & tests)
 - **Testing**: Pytest
 
@@ -49,7 +49,13 @@ Open `http://localhost:5173`.
 
 ## Environment Variables
 
-See `.env.example` for all required variables (`DATABASE_URL`, `JWT_SECRET_KEY`, `CONFIRMATION_SECRET_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `ALLOWED_ORIGINS`, `ORDER_SIMULATOR_ENABLED`, `VITE_API_BASE_URL`).
+See `.env.example` for all required variables (`DATABASE_URL`, `JWT_SECRET_KEY`, `CONFIRMATION_SECRET_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `ALLOWED_ORIGINS`, `ORDER_SIMULATOR_ENABLED`, `VITE_API_BASE_URL`). The live Render backend currently uses `GEMINI_MODEL=gemini-3.5-flash-lite`. Set this variable explicitly when running locally. Keep API keys and signing secrets outside Git and never expose them in the frontend.
+
+## Judge / Demo Login
+
+No shared production login is published. Judges can create a fresh personal test account using the [registration page](https://twiggy-genie-frontend-bjjb.onrender.com/register). Enter test account details and a unique password, then complete the dietary profile, city/address, allergens and default budget. To return, use the [login page](https://twiggy-genie-frontend-bjjb.onrender.com/login) and select password login (or email OTP if configured).
+
+For automated testing and external MCP clients, use the isolated evaluation token endpoint below instead of a shared password. It creates a fresh user for each test, so carts and orders do not overlap. Use fictitious test data and do not enter real payment information.
 
 ## Evaluation Token (`POST /api/eval/token`)
 
@@ -109,9 +115,23 @@ Generates `backend/evals/eval_report.json` and `backend/evals/eval_report.csv`.
 - **Multi-turn task success**: 3 / 3 (`1.0` — initial cart, `"make it two"` budget warning, `"Yes, but don't order yet."` rejection)
 - **Average tool calls**: 1.7
 - **Average latency**: 140.85 ms
-- **Token usage / Estimated API cost**: `0` tokens / `$0.00` *(measured in `deterministic_fallback` mode because `GEMINI_API_KEY` is not yet configured; add `GEMINI_API_KEY` to Render / `backend/.env` and re-run with `--require-gemini` to measure live Gemini 2.5 Flash token usage & cost)*
+- **Token usage / Estimated API cost**: `0` tokens / `$0.00` (historical deterministic fallback evaluation, before the Gemini API key was configured).
+
+#### Live Gemini smoke tests — 27 December 2026
+
+The deployed backend health endpoint reported `gemini_configured: true`, `gemini_model: gemini-3.5-flash-lite`, and `runtime_mode: gemini`.
+
+- One live ordering request for spicy vegetarian food under ₹300 with no peanuts and a 30-minute ETA returned Pani Puri, a server-calculated total of ₹125.60, a 27-minute estimated ETA and an order preview. The agent did not place the order without confirmation.
+- Another request encountered a Gemini server error and switched to deterministic fallback after consuming 4,280 tokens; it returned an empty cart and did not complete the requested task.
+- A separate request confirmed actual Gemini execution: `mode: gemini`, `model: gemini-3.5-flash-lite`, 6,310 total tokens, 2 tool calls, no fallback reason, and estimated API cost of USD 0.001085 as reported by the backend. It searched and offered options rather than completing the requested cart preview; some recommendations did not include the final delivery fee and taxes in the displayed price.
+
+These are smoke tests, not a complete 40-intent live Gemini evaluation. The full 40-case live run remains pending. Temporary provider errors and budget-inclusive recommendation ranking remain known improvement areas.
 
 #### Live External MCP Verification (`https://twiggy-genie-81sn.onrender.com/mcp/`)
+
+A fresh independent check on 27 December 2026 confirmed evaluation token creation (HTTP 201), authenticated MCP initialization (HTTP 200), initialized notification (HTTP 202), tool discovery (HTTP 200, all eight tools), and rejection of an unauthenticated request (HTTP 401). The bare `/mcp` path returned a 307 redirect to the trailing-slash endpoint. This check did not place an order.
+
+Previously recorded project verification:
 - Unauthenticated & invalid-JWT requests: `401 Unauthorized`
 - Authenticated `tools/list`: `200 OK` (all 8 mandatory tools discovered)
 - End-to-end MCP tool flow (`eval/token` → `search_restaurants` → `get_menu` → `add_to_cart` → `view_cart` → `preview_order` → `place_order` → `track_order` → `cancel_order`): `200 OK`, order `ORD-E79103AEB3` placed (`PLACED`) and cancelled (`CANCELLED`).
@@ -121,6 +141,23 @@ Generates `backend/evals/eval_report.json` and `backend/evals/eval_report.csv`.
 2. **Strict ordering & multi-turn (`0` cart additions on `chicken biryani for two` / `10 paneer biryanis`)**: Fixed quantity extraction (`10`, `for two`) and cross-cuisine fallback search in `backend/app/agent/genie.py`.
 3. **Allergy-safe alternative clarity (`chinese food, I am allergic to soy`)**: Updated Genie to explicitly communicate allergen-safe alternatives when `user.allergens` is present.
 - **Retest Result**: `40/40` passed (`0` constraint violations, `8/8` ordering cart+preview completions, `3/3` multi-turn checks).
+
+## AI Development Usage Log
+
+The project uses AI assistance in both development and runtime. The following is a summary of documented work; individual development prompts, time spent and coding-assistant token counts were not measured systematically.
+
+| AI tool / usage | Purpose and disclosed contribution | Verification |
+| --- | --- | --- |
+| ChatGPT (development assistance) | Interpreting the challenge requirements, generating implementation/improvement prompts, suggesting safety and evaluation improvements, and reviewing the public repository and deployed APIs. | Public API smoke tests and repository review; not evidence of a complete test-suite rerun. |
+| AI coding assistant (development assistance) | Used to assist with code implementation and iterative improvements to the existing full-stack project. | Git commit history and checked-in tests document code changes; exact per-prompt attribution is not recorded. |
+| Google Gemini (runtime) | Natural-language intent interpretation, tool calling and agent replies. The live deployment currently uses Gemini 3.5 Flash-Lite. | A live Gemini request returned 6,310 tokens with no fallback; detailed smoke-test limitations are listed above. |
+| Deterministic backend (not an LLM) | Shared safety checks, cart calculations, confirmation gates and fallback behavior. | Separate fallback evaluation report committed under `backend/evals/`. |
+
+AI suggestions do not replace backend safety validation. No API keys, private tokens or private account details are published here. Evaluation results distinguish measured fallback runs from live Gemini smoke tests.
+
+## Submission Repository Timing
+
+The [official India AI Open timeline](https://acciojob.com/aiopen) lists Round 2 as starting on 21 December 2026. GitHub reports this public repository was created on 26 December 2026 at 19:10:53 IST. The repository creation date is after the published round start; the exact participant-specific brief unlock timestamp should be confirmed in the participant portal if required.
 
 ## Deployment
 
@@ -132,6 +169,8 @@ Generates `backend/evals/eval_report.json` and `backend/evals/eval_report.csv`.
 ## Known Limitations
 
 - Free-tier Render backend instances spin down after inactivity (~40–50s cold start on first request).
-- Live Gemini 2.5 Flash tool-calling evaluations require `GEMINI_API_KEY` in the runtime environment; without it, Genie runs in deterministic NLU fallback mode.
+- Live Gemini is configured and a live tool-calling request is verified. Temporary Gemini errors may switch to deterministic NLU fallback; a complete 40-intent live Gemini evaluation has not yet been completed.
+- Discovery recommendations can occasionally display dish-only prices instead of all-inclusive totals; cart and checkout validation remain authoritative.
+- The deployed `/mcp` path currently redirects with HTTP 307 to `/mcp/`. Use the trailing-slash URL for clients that do not follow POST redirects.
 - When Google Routes API is unavailable or unconfigured, delivery travel time falls back to Haversine distance estimation (clearly labeled).
 - Voice recognition relies on the browser's Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`), with text input as the universal fallback.

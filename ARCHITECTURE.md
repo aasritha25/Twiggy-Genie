@@ -43,3 +43,17 @@ flowchart LR
 - `order_confirmations`: Cryptographically random confirmation tokens bound to `user_id`, `cart_id`, `cart_version`, `items_snapshot`, `total_paise`, `expires_at`, and `high_value_confirmed` flag (required when `total_paise > 200000`).
 - `orders`, `order_items`, `order_events`: Persistent order lifecycle (`PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED` or `CANCELLED`) with `confirmation_id` unique constraint preventing replay.
 - `chat_sessions` & `chat_messages`: Multi-turn conversation persistence per user.
+
+
+## Design Decisions and Trade-offs
+
+| Decision | Benefit | Trade-off / limitation |
+| --- | --- | --- |
+| Gemini with deterministic NLU fallback | Gemini interprets flexible natural-language requests and calls tools; fallback keeps the platform available during provider errors. | Live Gemini can experience quota or transient server errors; fallback has narrower language and intent coverage. Mode and token usage are reported separately. A full live evaluation is still pending. |
+| Shared service layer and server-side guardrails | REST, external MCP and Genie share authorization, diet/allergen checks, price calculations and confirmation logic rather than trusting a model prompt. | More validation and state management are required; every entry point must use the shared service layer. |
+| PostgreSQL in production and SQLite locally | PostgreSQL supports persistent shared data and transaction-based consistency; SQLite simplifies local tests and onboarding. | SQLite has different concurrency behavior from PostgreSQL; passing local tests does not by itself prove production concurrency behavior. |
+| Estimated delivery ETA and simulated order events | Dish preparation time plus distance-based travel yields useful estimates; the simulator demonstrates the full order lifecycle without real dispatch infrastructure. | Haversine travel estimates are approximate; simulated tracking is not actual GPS tracking or a real courier feed. |
+| Short-lived, cart-bound confirmation IDs | Prevents accidental placement, stale-cart checkout, cross-user reuse and replay. | Additional preview/confirmation steps introduce intentional friction, especially for high-value orders. |
+| Render-hosted frontend and backend | Separately deployable services simplify demonstrations and allow a public MCP endpoint. | Free-tier backend cold starts may delay the first request; live latency depends on hosting and provider availability. |
+
+Operational note: the deployed Streamable HTTP endpoint supports authenticated requests at `/mcp/`; the bare `/mcp` path currently redirects to it. Use a client that follows HTTP 307 redirects or the trailing-slash URL. The official dataset is isolated for evaluation users. The latest full committed report is fallback-mode testing; successful live Gemini smoke tests are documented in README.md, not represented as full live-mode evaluation results.
