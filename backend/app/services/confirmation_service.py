@@ -39,7 +39,7 @@ def create_order_preview(
 
     cart = db.query(Cart).filter(Cart.id == cart_data["cart_id"]).first()
     rest = db.query(Restaurant).filter(Restaurant.id == cart.restaurant_id).first()
-    if not rest:
+    if not rest or (user.is_eval_user and rest.data_source != "official"):
         raise ValueError("Restaurant not found for cart.")
 
     is_open_now, open_reason = is_restaurant_open_now(rest.is_open, rest.open_hours)

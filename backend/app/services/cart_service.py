@@ -173,11 +173,11 @@ def modify_cart(
         return modify_cart(db, user, dish_id=dish_id, quantity=0, operation="remove")
 
     dish = db.query(Dish).filter(Dish.id == dish_id.strip()).first()
-    if not dish:
+    if not dish or (user.is_eval_user and dish.data_source != "official"):
         raise ValueError(f"Dish '{dish_id}' not found.")
 
     rest = db.query(Restaurant).filter(Restaurant.id == dish.restaurant_id).first()
-    if not rest:
+    if not rest or (user.is_eval_user and rest.data_source != "official"):
         raise ValueError(f"Restaurant '{dish.restaurant_id}' not found.")
 
     is_open_now, open_reason = is_restaurant_open_now(rest.is_open, rest.open_hours)

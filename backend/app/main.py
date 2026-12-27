@@ -92,7 +92,14 @@ async def rate_limit_middleware(request: Request, call_next) -> Response:
 
 @app.get("/health", tags=["Health"])
 def health_check():
-    return {"status": "ok", "service": "twiggy-genie"}
+    gemini_ok = bool(settings.gemini_api_key.strip())
+    return {
+        "status": "ok",
+        "service": "twiggy-genie",
+        "gemini_configured": gemini_ok,
+        "gemini_model": settings.gemini_model,
+        "runtime_mode": "gemini" if gemini_ok else "deterministic_fallback",
+    }
 
 
 app.include_router(auth_router)

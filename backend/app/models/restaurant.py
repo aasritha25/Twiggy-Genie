@@ -20,6 +20,7 @@ class Restaurant(Base):
     open_hours = Column(String(32), nullable=False, default="10:00-23:00")
     is_open = Column(Boolean, nullable=False, default=True)
     price_band = Column(Integer, nullable=False, default=2)
+    data_source = Column(String(24), nullable=False, default="official", index=True)
 
     dishes = relationship("Dish", back_populates="restaurant", cascade="all, delete-orphan")
 
@@ -37,5 +38,6 @@ class Dish(Base):
     price_paise = Column(Integer, nullable=False)
     prep_minutes = Column(Integer, nullable=False, default=15)
     rating = Column(Float, nullable=False, default=4.0)
+    data_source = Column(String(24), nullable=False, default="official", index=True)
 
     restaurant = relationship("Restaurant", back_populates="dishes")
