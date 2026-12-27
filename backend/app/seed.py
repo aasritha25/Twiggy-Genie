@@ -6,7 +6,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.database import Base, SessionLocal, engine
+from app.database import Base, SessionLocal, engine, ensure_schema_columns
 from app.models import Dish, Restaurant
 from app.schemas.auth import CITY_DEFAULT_COORDS
 
@@ -336,6 +336,7 @@ def seed_database(
 
 def main() -> None:
     Base.metadata.create_all(bind=engine)
+    ensure_schema_columns()
     include_supp = os.getenv("SEED_SUPPLEMENTAL", "true").strip().lower() in ("1", "true", "yes")
     with SessionLocal() as db:
         stats = seed_database(db, include_supplemental=include_supp)
