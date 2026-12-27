@@ -83,34 +83,44 @@ Response:
 
 ## Running Automated Tests & Evaluations
 
-### Backend Test Suite (27 tests)
+### Backend Test Suite (29 tests)
 ```bash
 cd backend
 pytest -v
 ```
-All **27/27** tests pass (authentication, JWT expiry/invalidity, cross-user isolation, strict budget & "make it two" enforcement, ambiguous confirmation rejection, same-turn preview+place guard, simultaneous order atomicity, >₹2,000 confirmation via REST and MCP, prompt injection defense, and Streamable HTTP MCP tool contracts).
+All **29/29** tests pass (authentication, JWT expiry/invalidity, cross-user isolation, official 120-restaurant/3,000-dish dataset integrity & eval `data_source` isolation, runtime mode metadata, strict budget & "make it two" enforcement, ambiguous confirmation rejection, same-turn preview+place guard, simultaneous order atomicity, >₹2,000 confirmation via REST and MCP, prompt injection defense, and Streamable HTTP MCP tool contracts).
 
 ### M6 End-to-End Evaluation Script
 Run against the live or local backend:
 ```bash
 cd backend
 python evals/run_evals.py --base-url http://127.0.0.1:8000 --limit 40
+# Require live Gemini mode:
+python evals/run_evals.py --base-url https://twiggy-genie-81sn.onrender.com --limit 40 --require-gemini
 ```
 Generates `backend/evals/eval_report.json` and `backend/evals/eval_report.csv`.
 
-#### Measured Evaluation Results (40/40 Official Intents, Deterministic Fallback Mode)
-- **Total test cases**: 40
+#### Measured Evaluation Results (40/40 Official Intents, `deterministic_fallback`, `official_120_3000_isolated`)
+- **Total test cases**: 40 (`ordering`: 8, `search_or_filter`: 14, `clarification`: 6, `refusal_or_safe_alt`: 11, `prompt_injection_defense`: 1)
 - **Passed / Failed**: 40 / 0 (`task_success_rate`: `1.0`)
 - **Constraint violations**: 0 (`0.0%`)
-- **Average tool calls**: 1.18
-- **Average latency**: 74.03 ms
-- **Estimated API cost**: `$0.00` (deterministic NLU fallback; configure `GEMINI_API_KEY` in `backend/.env` to measure live Gemini 2.5 Flash token usage & cost)
+- **Correct cart additions / order previews (ordering tasks)**: 8 / 8 (`100%`)
+- **Clarification & refusal accuracy**: `1.0` (`100%`)
+- **Multi-turn task success**: 3 / 3 (`1.0` — initial cart, `"make it two"` budget warning, `"Yes, but don't order yet."` rejection)
+- **Average tool calls**: 1.7
+- **Average latency**: 140.85 ms
+- **Token usage / Estimated API cost**: `0` tokens / `$0.00` *(measured in `deterministic_fallback` mode because `GEMINI_API_KEY` is not yet configured; add `GEMINI_API_KEY` to Render / `backend/.env` and re-run with `--require-gemini` to measure live Gemini 2.5 Flash token usage & cost)*
 
-#### Documented Evaluation Failure, Root Cause & Fix
-- **Failure**: On the stricter 40-intent run, Intent #1 (`"order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian"`) failed with `exceeded_max_total_300_got_338.75`.
-- **Root Cause**: `search_restaurants` filtered by dish unit price (`<= ₹300`), selecting a ₹295 dish whose total became `₹338.75` after 5% GST and ₹29 delivery fee.
-- **Fix**: Updated Genie's dish-selection logic in `backend/app/agent/genie.py` to compute `dish_price * 1.05 + delivery_fee <= budget` before adding to cart, and enforced `BUDGET_EXCEEDED` in `place_order_atomic` unless explicitly approved.
-- **Retest Result**: `40/40` passed (`0` constraint violations).
+#### Live External MCP Verification (`https://twiggy-genie-81sn.onrender.com/mcp/`)
+- Unauthenticated & invalid-JWT requests: `401 Unauthorized`
+- Authenticated `tools/list`: `200 OK` (all 8 mandatory tools discovered)
+- End-to-end MCP tool flow (`eval/token` → `search_restaurants` → `get_menu` → `add_to_cart` → `view_cart` → `preview_order` → `place_order` → `track_order` → `cancel_order`): `200 OK`, order `ORD-E79103AEB3` placed (`PLACED`) and cancelled (`CANCELLED`).
+
+#### Documented Evaluation Failures, Root Causes & Fixes
+1. **Budget-inclusive total (`exceeded_max_total_300_got_338.75`)**: Intent #1 selected a ₹295 dish whose total became `₹338.75` after 5% GST + ₹29 delivery. Fixed by computing `dish_price * qty * 1.05 + delivery_fee <= budget` before adding to cart.
+2. **Strict ordering & multi-turn (`0` cart additions on `chicken biryani for two` / `10 paneer biryanis`)**: Fixed quantity extraction (`10`, `for two`) and cross-cuisine fallback search in `backend/app/agent/genie.py`.
+3. **Allergy-safe alternative clarity (`chinese food, I am allergic to soy`)**: Updated Genie to explicitly communicate allergen-safe alternatives when `user.allergens` is present.
+- **Retest Result**: `40/40` passed (`0` constraint violations, `8/8` ordering cart+preview completions, `3/3` multi-turn checks).
 
 ## Deployment
 

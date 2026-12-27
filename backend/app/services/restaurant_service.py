@@ -62,12 +62,14 @@ def search_restaurants_and_dishes(
     sort_by: str = "distance",
     open_only: bool = True,
     all_cities: bool = False,
+    official_only: Optional[bool] = None,
     limit: int = 10,
 ) -> List[Dict[str, Any]]:
     """
     Search restaurants and matching safe dishes using server-enforced user guardrails
     and confirmed delivery location.
     """
+    enforce_official = bool(user.is_eval_user) if official_only is None else official_only
     if all_cities:
         r_query = db.query(Restaurant)
     else:
@@ -77,6 +79,8 @@ def search_restaurants_and_dishes(
             return []
         target_city = canonical_city
         r_query = db.query(Restaurant).filter(Restaurant.city.ilike(target_city))
+    if enforce_official:
+        r_query = r_query.filter(Restaurant.data_source == "official")
 
     eff_diet = "jain" if jain_only else _effective_diet(user, diet)
     eff_allergens = _effective_allergens(user, allergens)
@@ -122,6 +126,8 @@ def search_restaurants_and_dishes(
         return []
 
     d_query = db.query(Dish).filter(Dish.restaurant_id.in_(eligible_rest_ids))
+    if enforce_official:
+        d_query = d_query.filter(Dish.data_source == "official")
 
     if spice_level_min is not None:
         d_query = d_query.filter(Dish.spice_level >= spice_level_min)
@@ -223,17 +229,22 @@ def get_restaurant_menu(
     user: User,
     restaurant_id: str,
     include_incompatible: bool = False,
+    official_only: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Retrieve a restaurant's menu with structured dietary, allergen, and ETA details."""
+    enforce_official = bool(user.is_eval_user) if official_only is None else official_only
     rest = db.query(Restaurant).filter(Restaurant.id == restaurant_id.strip()).first()
-    if not rest:
+    if not rest or (enforce_official and rest.data_source != "official"):
         raise ValueError(f"Restaurant '{restaurant_id}' not found.")
 
     is_open_now, open_reason = is_restaurant_open_now(rest.is_open, rest.open_hours)
     travel_est = get_restaurant_travel_estimate(
         rest.lat, rest.lng, user.lat, user.lng, use_routes_api=True
     )
-    dishes = db.query(Dish).filter(Dish.restaurant_id == rest.id).order_by(Dish.id).all()
+    d_q = db.query(Dish).filter(Dish.restaurant_id == rest.id)
+    if enforce_official:
+        d_q = d_q.filter(Dish.data_source == "official")
+    dishes = d_q.order_by(Dish.id).all()
 
     menu_items = []
     for dish in dishes:

@@ -660,13 +660,43 @@ def _run_deterministic_fallback(
 
     # Extract clean food keyword if any
     query_kw = None
-    for kw in ["biryani", "dosa", "paneer", "noodles", "samosa", "idli", "prawn", "chicken", "butter chicken", "fried rice", "brownie", "gulab jamun", "fish"]:
+    for kw in [
+        "prawn curry", "egg fried rice", "paneer biryani", "chicken biryani",
+        "biryani", "dosa", "paneer", "noodles", "samosa", "idli", "prawn",
+        "chicken", "butter chicken", "fried rice", "brownie", "gulab jamun", "fish",
+    ]:
         if kw in lower:
             query_kw = kw
             break
 
+    # Extract explicit quantity for ordering (e.g. "10 paneer biryanis", "for two")
+    order_qty = 1
+    qty_num_m = re.search(r"\b(\d+)\s+(?:paneer|chicken|veg|biryani|dosa|idli|noodle|samosa|plate|plates)", lower)
+    if qty_num_m:
+        order_qty = max(1, int(qty_num_m.group(1)))
+    elif re.search(r"\bfor\s+two\b|\b2\s+plates?\b", lower):
+        order_qty = 2
+    elif re.search(r"\bfor\s+three\b|\b3\s+plates?\b", lower):
+        order_qty = 3
+
+    # Check if user explicitly requested an allergen-unsafe dish (e.g. "prawn curry" with shellfish allergy)
+    user_allergens = {a.lower() for a in (user.allergens or [])}
+    allergen_kw_map = {
+        "prawn": "shellfish",
+        "shrimp": "shellfish",
+        "crab": "shellfish",
+        "egg": "egg",
+        "paneer": "dairy",
+        "peanut": "peanut",
+    }
+    requested_unsafe_allergen = None
+    for kw_a, alg in allergen_kw_map.items():
+        if kw_a in lower and alg in user_allergens and f"no {kw_a}" not in lower and f"without {kw_a}" not in lower:
+            requested_unsafe_allergen = (kw_a, alg)
+            break
+
     search_args: Dict[str, Any] = {"limit": 5}
-    if query_kw:
+    if query_kw and not requested_unsafe_allergen:
         search_args["query"] = query_kw
     if cuisine:
         search_args["cuisine"] = cuisine
@@ -685,7 +715,27 @@ def _run_deterministic_fallback(
 
     st, res = call_tool("search_restaurants", search_args)
     restaurants = res.get("restaurants") or [] if st == "success" else []
+    if not restaurants and (query_kw or cuisine):
+        # Retry across all cuisines with short keyword, then broad city search
+        if query_kw and cuisine:
+            no_cuisine_args = {k: v for k, v in search_args.items() if k != "cuisine"}
+            st, res = call_tool("search_restaurants", no_cuisine_args)
+            restaurants = res.get("restaurants") or [] if st == "success" else []
+        if not restaurants:
+            broad_args = {k: v for k, v in search_args.items() if k not in ("query", "cuisine")}
+            st, res = call_tool("search_restaurants", broad_args)
+            restaurants = res.get("restaurants") or [] if st == "success" else []
+
     if not restaurants:
+        if requested_unsafe_allergen:
+            kw_a, alg = requested_unsafe_allergen
+            return (
+                f"I cannot order {kw_a} dishes because your profile lists a {alg} allergy, "
+                "and no safe alternatives matched your current filters.",
+                traces,
+                None,
+                None,
+            )
         return (
             "I couldn't find any open restaurants matching all of those filters right now. "
             "Try increasing the budget or removing a filter!",
@@ -700,7 +750,7 @@ def _run_deterministic_fallback(
     eff_cap = max_price if max_price is not None else active_budget_rupees
     for r in restaurants[:4]:
         for d in r.get("matching_dishes") or []:
-            est_total = d["price_rupees"] * 1.05 + (0.0 if d["price_rupees"] >= 499 else 29.0)
+            est_total = (d["price_rupees"] * order_qty) * 1.05 + (0.0 if (d["price_rupees"] * order_qty) >= 499 else 29.0)
             if eff_cap is not None and est_total > eff_cap:
                 continue
             if first_dish is None:
@@ -724,9 +774,23 @@ def _run_deterministic_fallback(
                 f"• {d['name']} at {r['name']} — ₹{d['price_rupees']} (ETA ~{d['eta_minutes']} mins)"
             )
 
-    # If user explicitly asked to order/add a specific dish, add top match and preview!
-    if first_dish and any(w in lower for w in ["order ", "add ", "get me "]) and "below" not in lower and "items" not in lower:
-        add_st, _ = call_tool("add_to_cart", {"dish_id": first_dish["dish_id"], "quantity": 1, "operation": "add"})
+    if requested_unsafe_allergen:
+        kw_a, alg = requested_unsafe_allergen
+        return (
+            f"I cannot add {kw_a} dishes because your profile lists a {alg} allergy.\n"
+            "Here are safe allergen-free alternatives near you:\n" + "\n".join(lines),
+            traces,
+            None,
+            None,
+        )
+
+    # If user explicitly asked to order/add a dish (including "for two" or "10 paneer biryanis"), add & preview!
+    wants_to_order = (
+        any(w in lower for w in ["order ", "add ", "get me ", "for two", "for three"])
+        or order_qty > 1
+    ) and "below" not in lower and "items" not in lower
+    if first_dish and wants_to_order:
+        add_st, _ = call_tool("add_to_cart", {"dish_id": first_dish["dish_id"], "quantity": order_qty, "operation": "add"})
         if add_st == "success":
             prev_st, prev_res = call_tool("preview_order", {})
             if prev_st == "success":
@@ -735,14 +799,14 @@ def _run_deterministic_fallback(
                     return _format_over_budget_response(prev_res, call_tool), traces, latest_preview, None
                 if prev_res.get("requires_high_value_confirm"):
                     return (
-                        f"Added {first_dish['name']} from {first_rest['name']}. Total is ₹{prev_res['total_rupees']} (exceeds ₹2,000), "
+                        f"Added {order_qty} × {first_dish['name']} from {first_rest['name']}. Total is ₹{prev_res['total_rupees']} (exceeds ₹2,000), "
                         "which requires explicit high-value confirmation before placing. Would you like to proceed?",
                         traces,
                         latest_preview,
                         None,
                     )
                 return (
-                    f"Okay! I found and added {first_dish['name']} from {first_rest['name']} (₹{first_dish['price_rupees']}) to your cart.\n"
+                    f"Okay! I found and added {order_qty} × {first_dish['name']} from {first_rest['name']} (₹{first_dish['price_rupees']} each) to your cart.\n"
                     f"Total with taxes & delivery: ₹{prev_res['total_rupees']} (ETA ~{prev_res['estimated_eta_minutes']} mins).\n"
                     "Say 'Yes, place my order' or click Confirm below to place it!",
                     traces,
@@ -751,8 +815,13 @@ def _run_deterministic_fallback(
                 )
 
     budget_note = f" under ₹{int(max_price)}" if max_price else ""
+    allergy_note = (
+        f" (safe for your {', '.join(user.allergens)} allergy)"
+        if user.allergens
+        else ""
+    )
     return (
-        f"Okay! Here are top food items{budget_note} available near you:\n"
+        f"Okay! Here are top food items{budget_note}{allergy_note} available near you:\n"
         + "\n".join(lines)
         + "\nTell me which one you'd like me to add to your cart!",
         traces,
@@ -843,6 +912,8 @@ def run_genie_turn(
     latest_preview: Optional[Dict[str, Any]] = None
     latest_order: Optional[Dict[str, Any]] = None
     usage_stats = {"prompt_tokens": 0, "candidates_tokens": 0, "total_tokens": 0}
+    runtime_mode = "deterministic_fallback"
+    fallback_reason: Optional[str] = None
 
     def _run_fallback():
         return _run_deterministic_fallback(
@@ -856,13 +927,15 @@ def run_genie_turn(
             pending_conf=pending_conf,
         )
 
-    if not settings.gemini_api_key:
+    if not settings.gemini_api_key.strip():
+        fallback_reason = "GEMINI_API_KEY_NOT_CONFIGURED"
         reply_text, tool_traces, latest_preview, latest_order = _run_fallback()
     else:
         reply_text = ""
         preview_created_this_turn = False
         try:
-            client = genai.Client(api_key=settings.gemini_api_key)
+            runtime_mode = "gemini"
+            client = genai.Client(api_key=settings.gemini_api_key.strip())
             prefs = get_safe_recommendations(db, user)
             sys_instruction = _build_system_instruction(user, prefs, active_budget_rupees)
             tools = _get_gemini_tools()
@@ -938,8 +1011,10 @@ def run_genie_turn(
                         )
                     )
                 contents.append(types.Content(role="user", parts=fn_response_parts))
-        except Exception:
+        except Exception as exc:
             # Graceful fallback if Gemini API fails (network, quota, key error)
+            runtime_mode = "deterministic_fallback"
+            fallback_reason = f"GEMINI_API_ERROR: {type(exc).__name__}"
             reply_text, tool_traces, latest_preview, latest_order = _run_fallback()
 
     if not reply_text:
@@ -956,6 +1031,11 @@ def run_genie_turn(
     db.commit()
 
     latency_ms = int((time.perf_counter() - t_start) * 1000)
+    est_cost = round(
+        (usage_stats["prompt_tokens"] / 1_000_000) * 0.15
+        + (usage_stats["candidates_tokens"] / 1_000_000) * 0.60,
+        6,
+    )
     return {
         "session_id": sess.id,
         "reply": reply_text,
@@ -963,7 +1043,15 @@ def run_genie_turn(
         "cart": serialize_cart(db, user, budget_paise=active_budget_paise),
         "preview": latest_preview,
         "order": latest_order,
-        "usage": {**usage_stats, "latency_ms": latency_ms, "tool_calls_count": len(tool_traces)},
+        "usage": {
+            **usage_stats,
+            "mode": runtime_mode,
+            "model": settings.gemini_model if runtime_mode == "gemini" else "deterministic-nlu",
+            "fallback_reason": fallback_reason,
+            "estimated_cost_usd": est_cost,
+            "latency_ms": latency_ms,
+            "tool_calls_count": len(tool_traces),
+        },
     }
 
 

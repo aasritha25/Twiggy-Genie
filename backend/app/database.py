@@ -53,6 +53,8 @@ def ensure_schema_columns() -> None:
         ("order_confirmations", "budget_paise", "INTEGER"),
         ("order_confirmations", "budget_override_approved", "BOOLEAN NOT NULL DEFAULT FALSE"),
         ("chat_sessions", "active_budget_paise", "INTEGER"),
+        ("restaurants", "data_source", "VARCHAR(24) NOT NULL DEFAULT 'official'"),
+        ("dishes", "data_source", "VARCHAR(24) NOT NULL DEFAULT 'official'"),
     ]
     with engine.begin() as conn:
         for table, col, ddl in migrations:
@@ -61,3 +63,7 @@ def ensure_schema_columns() -> None:
             existing = {c["name"] for c in inspector.get_columns(table)}
             if col not in existing:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}"))
+        if "restaurants" in tables:
+            conn.execute(text("UPDATE restaurants SET data_source = 'supplemental' WHERE id > 'R120' AND data_source = 'official'"))
+        if "dishes" in tables:
+            conn.execute(text("UPDATE dishes SET data_source = 'supplemental' WHERE id > 'D3000' AND data_source = 'official'"))

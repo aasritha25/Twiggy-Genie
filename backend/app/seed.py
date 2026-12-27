@@ -263,6 +263,7 @@ def seed_database(
                         open_hours="00:00-23:59",
                         is_open=True,
                         price_band=2,
+                        data_source="supplemental",
                     )
                 )
                 supp_r += 1
@@ -285,6 +286,7 @@ def seed_database(
                             price_paise=(price_rs + idx * 10) * 100,
                             prep_minutes=prep,
                             rating=rating,
+                            data_source="supplemental",
                         )
                     )
                     supp_d += 1
@@ -316,6 +318,7 @@ def seed_database(
                         price_paise=price_rs * 100,
                         prep_minutes=prep,
                         rating=rating,
+                        data_source="supplemental",
                     )
                 )
                 supp_d += 1
